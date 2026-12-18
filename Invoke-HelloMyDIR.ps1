@@ -691,9 +691,9 @@ Switch ($ScriptMode) {
                 $isWarning = 0
                 $isFailure = 0
 
-                # PingCastle Script Fixes
+                # PingCastle Script Fixes Part 1
                 $PCFixList = @('S-ADRegistration', 'S-DC-SubnetMissing', 'S-DC-SubnetMissing-IPv6', 'S-PwdNeverExpires', 'P-RecycleBin', 'P-Delegated')
-                $PCFixList += @('P-UnprotectedOU', 'A-MinPwdLen', 'A-PreWin2000AuthenticatedUsers', 'A-LAPS-NOT-Installed', 'P-SchemaAdmin')
+                $PCFixList += @('P-UnprotectedOU', 'A-PreWin2000AuthenticatedUsers', 'A-LAPS-NOT-Installed', 'P-SchemaAdmin')
                 $PCFixList += @('A-DsHeuristicsLDAPSecurity', 'A-DnsZoneAUCreateChild', 'A-RootDseAnonBinding', 'S-AesNotEnabled')
                 foreach ($Resolution in $PCFixList) {
                     $CursorPosition = Write-Progression -Step Create -Message "Fixing PingCastle alert...: $Resolution"
@@ -825,6 +825,33 @@ Switch ($ScriptMode) {
                         }
                     }
                 }
+
+                # PingCastle Script Fixes Part 2
+                $PCFixListP2 = @('A-MinPwdLen')
+                foreach ($Resolution in $PCFixListP2) {
+                    $CursorPosition = Write-Progression -Step Create -Message "Fixing PingCastle alert...: $Resolution"
+                    Write-Progression -Step Update -code Running -CursorPosition $CursorPosition
+
+                    # Calling the fix
+                    $fixResult = &"resolve-$($Resolution -replace '-','')"
+
+                    # Switching display based on returned value
+                    switch ($fixResult) {
+                        "Info" { 
+                            Write-Progression -Step Update -code Success -CursorPosition $CursorPosition
+                            $isSuccess++
+                        }
+                        "Warning" {
+                            Write-Progression -Step Update -code Warning -CursorPosition $CursorPosition
+                            $isWarning++
+                        }
+                        "Error" {
+                            Write-Progression -Step Update -code Error -CursorPosition $CursorPosition
+                            $isFailure++
+                        }
+                    }
+                }
+
 
                 # Result Array for final display
                 $Results = New-Object -TypeName psobject -Property @{Success = $isSuccess ; Warning = $isWarning ; Error = $isFailure }
