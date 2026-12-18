@@ -114,37 +114,84 @@ Function Deploy-DomainJoinDelegation {
     $Container = (Get-ADDomain).ComputersContainer
     Try 
     {
-        Push-Location AD:
+        $RootDSE  = Get-ADRootDSE
+        $SchemaNC = $RootDSE.SchemaNamingContext
 
-        $inheritanceguid = New-Object Guid 00000000-0000-0000-0000-000000000000
-        $Objectguid = New-Object Guid bf967a86-0de6-11d0-a285-00aa003049e2
+        function Get-SchemaGuid ($LdapName) {
+            $obj = Get-ADObject -SearchBase $SchemaNC -Filter "lDAPDisplayName -eq '$LdapName'" -Properties schemaIDGUID
+            if (-not $obj) { throw "Schema attribute/class not found: $LdapName" }
+            return [Guid]$obj.schemaIDGUID
+        }
+
+        function Get-ExtendedRightGuid ($RightsGuid) {
+            return [Guid]$RightsGuid
+        }
+
+        $ComputerClassGuid = Get-SchemaGuid "computer"
+        $WildcardGuid = New-Object Guid 00000000-0000-0000-0000-000000000000
+
         $group = Get-ADGroup $GroupName
         $SID = New-Object System.Security.Principal.SecurityIdentifier $($group.SID)
         $identity = [System.Security.Principal.IdentityReference] $SID
-        $adRights = [System.DirectoryServices.ActiveDirectoryRights] "CreateChild, DeleteChild"
-        $inheritanceType = [System.DirectoryServices.ActiveDirectorySecurityInheritance] "All"
         $type = [System.Security.AccessControl.AccessControlType] "Allow"
-        $Parameters = $identity, $adRights, $type, $Objectguid, $inheritanceType, $inheritanceguid
-        $ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($Parameters)
-        $acl = Get-Acl "AD:\$Container" -ErrorAction Stop
-        $acl.AddAccessRule($ace)
-        Set-Acl -AclObject $acl -Path "AD:\$Container" -ErrorAction Stop
 
-        $inheritanceguid = New-Object Guid bf967a86-0de6-11d0-a285-00aa003049e2
-        $Objectguid = New-Object Guid 00000000-0000-0000-0000-000000000000
-        $group = Get-ADGroup $GroupName
-        $SID = New-Object System.Security.Principal.SecurityIdentifier $($group.SID)
-        $identity = [System.Security.Principal.IdentityReference] $SID
-        $adRights = [System.DirectoryServices.ActiveDirectoryRights] "CreateChild, DeleteChild"
-        $inheritanceType = [System.DirectoryServices.ActiveDirectorySecurityInheritance] "Descendents"
-        $type = [System.Security.AccessControl.AccessControlType] "Allow"
-        $Parameters = $identity, $adRights, $type, $Objectguid, $inheritanceType, $inheritanceguid
-        $ace = New-Object System.DirectoryServices.ActiveDirectoryAccessRule($Parameters)
         $acl = Get-Acl "AD:\$Container" -ErrorAction Stop
-        $acl.AddAccessRule($ace)
-        Set-Acl -AclObject $acl -Path "AD:\$Container" -ErrorAction Stop
 
-        Pop-Location
+        $Attrs = @(
+            "dNSHostName",
+            "msDS-AdditionalSamAccountName",
+            "msDS-SupportedEncryptionTypes",
+            "operatingSystem",
+            "operatingSystemVersion",
+            "operatingSystemServicePack",
+            "servicePrincipalName",
+            "userAccountControl",
+            "userPrincipalName"
+        )
+
+        $inheritanceTypeAll = [System.DirectoryServices.ActiveDirectorySecurityInheritance] "All"
+        $inheritanceTypeDescendents = [System.DirectoryServices.ActiveDirectorySecurityInheritance] "Descendents"
+
+        # Well-known Extended Rights & Property Set GUIDs
+        $ResetPasswordGuid       = [Guid]"00299570-246d-11d0-a768-00aa006e0529" # Reset Password
+        $AccountRestrictionsGuid = [Guid]"4c164200-20c0-11d0-a768-00aa006e0529" # Account Restrictions (Property Set)
+        $ValidatedDnsGuid        = [Guid]"72e39547-7b18-11d1-adef-00c04fd8d5cd" # Validated write to DNS host name
+        $ValidatedSpnGuid        = [Guid]"f3a64788-5306-11d1-a9c5-0000f80367c1" # Validated write to service principal name
+
+        # 1. Create & Delete Computer Objects on This Object and Descendants
+        $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $identity, "CreateChild,DeleteChild", $type, $ComputerClassGuid, $inheritanceTypeAll, $WildcardGuid 
+        )))
+        $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $identity, "CreateChild,DeleteChild", $type, $WildcardGuid, $inheritanceTypeDescendents, $ComputerClassGuid
+        )))
+
+        # 2. Reset Password (Descendant Computer objects)
+        $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $identity, "ExtendedRight", $type, $ResetPasswordGuid, $inheritanceTypeDescendents, $ComputerClassGuid
+        )))
+
+        # 3. Read & Write Account Restrictions Property Set (Descendant Computer objects)
+        $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $identity, "ReadProperty,WriteProperty", $type, $AccountRestrictionsGuid, $inheritanceTypeDescendents, $ComputerClassGuid
+        )))
+
+        # 4. Validated Writes: DNS Host Name & SPN (Descendant Computer objects)
+        foreach ($vwGuid in @($ValidatedDnsGuid, $ValidatedSpnGuid)) {
+            $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+                $identity, "Self", $type, $vwGuid, $inheritanceTypeDescendents, $ComputerClassGuid
+            )))
+        }
+
+        # 5. Read & Write Specific Attributes (Descendant Computer objects)
+        foreach ($attr in $Attrs) {
+            $attrGuid = Get-SchemaGuid $attr
+            $Acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+                $identity, "ReadProperty,WriteProperty", $type, $attrGuid, $inheritanceTypeDescendents, $ComputerClassGuid
+            )))
+        }
+
+        Set-Acl -AclObject $acl -Path "AD:\$Container" -ErrorAction Stop
 
         $DbgLog += @(' ',"Successfully delegated rights on computer object to $GroupName at $Container.")
     }
