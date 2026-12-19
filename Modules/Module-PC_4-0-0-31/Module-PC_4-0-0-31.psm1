@@ -205,6 +205,9 @@ Function Resolve-SAesNotEnabled {
 
     Get-ADObject -LDAPFilter "(&(!(msDS-SupportedEncryptionTypes=*))(|(objectClass=user)(objectClass=computer)(objectClass=msDS-GroupManagedServiceAccount)))" | Set-ADObject -Replace @{"msDS-SupportedEncryptionTypes" = 24}
 
+    # Reset DC Computer Machine Account to ensure that the DC machine account effectively only uses AES and not RC4+AES as can be detected by PingCastle
+    Reset-ComputerMachinePassword
+
     $LogData += '> Successfull <'
     $FlagRes = 'Info'
 
