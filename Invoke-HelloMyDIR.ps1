@@ -691,10 +691,44 @@ Switch ($ScriptMode) {
                 $isWarning = 0
                 $isFailure = 0
 
+                # Import GPO
+                foreach ($GPO in $xmlDomainSettings.Settings.GroupPolicies.Gpo) {
+                    $CursorPosition = Write-Progression -Step Create -message "Adding Security GPO.......: $($GPO.Name)"
+                    Write-Progression -Step Update -code Running -CursorPosition $CursorPosition
+                    Try {
+                        $gpChek = Get-GPO -Name $GPO.Name -ErrorAction SilentlyContinue
+                        if ($gpChek) {
+                            Write-ToEventLog -EventType WARNING -EventMsg "GPO $($GPO.Name): already imported."
+                            Write-Progression -Step Update -code Warning -CursorPosition $CursorPosition
+                            $isWarning++
+                        }
+                        Else {
+                            $gpPath = (Get-AdDomain).DistinguishedName
+                            if ($GPO.Linkage -eq "DC") {
+                                $gpPath = "OU=Domain Controllers,$gpPath"
+                            }
+                            [void](New-Gpo -Name $gpo.Name -ErrorAction Stop)
+                            [void](Import-GPO -BackupId $GPO.BackupId -TargetName $gpo.Name -Path $PSScriptRoot\Imports\$($GPO.Name) -ErrorAction Stop)
+                            [void](New-GPLink -Name $gpo.Name -Target $gpPath -LinkEnabled Yes -Order 1 -ErrorAction Stop)
+                            
+                            Write-ToEventLog -EventType INFO -EventMsg "GPO $($GPO.Name): imported successfully."
+                            Write-Progression -Step Update -Code Success -CursorPosition $CursorPosition
+                            $isSuccess++
+                        }
+                    }
+                    Catch {
+                        Write-ToEventLog -EventType Error -EventMsg "GPO $($GPO.Name): import failed! Error: $($_.ToString())"
+                        Write-Progression -Step Update -code Error -CursorPosition $CursorPosition
+                        $isFailure++                
+                    }
+                }
+
+                echo N | gpupdate /force | Out-Null
+
                 # PingCastle Script Fixes
-                $PCFixList = @('S-ADRegistration', 'S-DC-SubnetMissing', 'S-DC-SubnetMissing-IPv6', 'S-PwdNeverExpires', 'P-RecycleBin', 'P-Delegated')
-                $PCFixList += @('P-UnprotectedOU', 'A-MinPwdLen', 'A-PreWin2000AuthenticatedUsers', 'A-LAPS-NOT-Installed', 'P-SchemaAdmin')
-                $PCFixList += @('A-DsHeuristicsLDAPSecurity', 'A-DnsZoneAUCreateChild', 'A-RootDseAnonBinding', 'S-AesNotEnabled')
+                $PCFixList = @('A-LAPS-NOT-Installed', 'S-AesNotEnabled', 'S-ADRegistration', 'S-DC-SubnetMissing', 'S-DC-SubnetMissing-IPv6', 'S-PwdNeverExpires')
+                $PCFixList += @('P-UnprotectedOU', 'A-PreWin2000AuthenticatedUsers', 'P-SchemaAdmin', 'P-RecycleBin', 'P-Delegated')
+                $PCFixList += @('A-DsHeuristicsLDAPSecurity', 'A-DnsZoneAUCreateChild', 'A-RootDseAnonBinding', 'A-MinPwdLen')
                 foreach ($Resolution in $PCFixList) {
                     $CursorPosition = Write-Progression -Step Create -Message "Fixing PingCastle alert...: $Resolution"
                     Write-Progression -Step Update -code Running -CursorPosition $CursorPosition
@@ -768,38 +802,6 @@ Switch ($ScriptMode) {
                             Write-Progression -Step Update -code Error -CursorPosition $CursorPosition
                             $isFailure++
                         }
-                    }
-                }
-
-                # Import GPO
-                foreach ($GPO in $xmlDomainSettings.Settings.GroupPolicies.Gpo) {
-                    $CursorPosition = Write-Progression -Step Create -message "Adding Security GPO.......: $($GPO.Name)"
-                    Write-Progression -Step Update -code Running -CursorPosition $CursorPosition
-                    Try {
-                        $gpChek = Get-GPO -Name $GPO.Name -ErrorAction SilentlyContinue
-                        if ($gpChek) {
-                            Write-ToEventLog -EventType WARNING -EventMsg "GPO $($GPO.Name): already imported."
-                            Write-Progression -Step Update -code Warning -CursorPosition $CursorPosition
-                            $isWarning++
-                        }
-                        Else {
-                            $gpPath = (Get-AdDomain).DistinguishedName
-                            if ($GPO.Linkage -eq "DC") {
-                                $gpPath = "OU=Domain Controllers,$gpPath"
-                            }
-                            [void](New-Gpo -Name $gpo.Name -ErrorAction Stop)
-                            [void](Import-GPO -BackupId $GPO.BackupId -TargetName $gpo.Name -Path $PSScriptRoot\Imports\$($GPO.Name) -ErrorAction Stop)
-                            [void](New-GPLink -Name $gpo.Name -Target $gpPath -LinkEnabled Yes -Order 1 -ErrorAction Stop)
-                            
-                            Write-ToEventLog -EventType INFO -EventMsg "GPO $($GPO.Name): imported successfully."
-                            Write-Progression -Step Update -Code Success -CursorPosition $CursorPosition
-                            $isSuccess++
-                        }
-                    }
-                    Catch {
-                        Write-ToEventLog -EventType Error -EventMsg "GPO $($GPO.Name): import failed! Error: $($_.ToString())"
-                        Write-Progression -Step Update -code Error -CursorPosition $CursorPosition
-                        $isFailure++                
                     }
                 }
 

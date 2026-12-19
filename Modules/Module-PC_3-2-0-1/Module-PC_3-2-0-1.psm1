@@ -500,6 +500,9 @@ Function Resolve-AMinPwdLen {
     $LogData = @('Modifying default password strategy to x char (based on domainSettings.xml):')
     $FlagRes = "Info"
 
+    # Force apply group policy to try to prevent other changes from rolling back the password policy modifications applied hereafter
+    echo N | gpupdate /force | Out-Null
+
     # Load XML
     $DomainSettings = Get-XmlContent .\configuration\DomainSettings.xml
 
